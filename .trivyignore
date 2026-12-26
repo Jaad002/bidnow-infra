@@ -1,0 +1,7 @@
+# Hallazgos de infraestructura aceptados, con su motivo.
+# Salida a internet abierta: la maquina descarga imagenes, parches y usa Atlas y SendGrid.
+AWS-0104
+# WAF en CloudFront: tiene coste fijo mensual. Revisar si hay usuarios reales.
+AWS-0011
+# Cifrado con clave propia (KMS): S3 ya cifra por defecto y la clave propia se paga.
+AWS-0132

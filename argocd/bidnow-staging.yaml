@@ -1,0 +1,22 @@
+# Lee la rama "gitops" del back, que solo escriben sus pipelines.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bidnow-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Jaad002/bidnow-back.git
+    targetRevision: gitops
+    path: staging
+    helm:
+      releaseName: bidnow
+      valueFiles: [values-staging.yaml, image.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: staging
+  syncPolicy:
+    automated: { prune: true, selfHeal: true } # deshace los cambios hechos a mano
+    syncOptions: [CreateNamespace=true]
+    retry: { limit: 10, backoff: { duration: 15s, maxDuration: 3m } }

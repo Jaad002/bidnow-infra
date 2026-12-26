@@ -1,0 +1,118 @@
+# Convierte la maquina vacia que crea Terraform en un cluster listo.
+# Se puede repetir: solo cambia lo que no este como debe.
+#
+#   ansible-playbook -i "<node_ip>," -u ubuntu site.yml
+- name: Preparar el nodo de BidNow
+  hosts: all
+  become: true
+  vars:
+    aws_region: eu-west-1
+    k3s_version: v1.37.4+k3s1
+    argocd_chart_version: 10.20.14
+    repo_url: https://github.com/Jaad002/bidnow-infra.git
+    environments: [staging, production]
+
+  tasks:
+    - name: Instalar paquetes y actualizaciones de seguridad automaticas
+      ansible.builtin.apt:
+        name: [unattended-upgrades, python3-pymysql]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Prohibir el acceso SSH con contrasena
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-bidnow.conf
+        content: |
+          PasswordAuthentication no
+          PermitRootLogin no
+        mode: "0644"
+      notify: Recargar SSH
+
+    - name: Kubernetes (k3s)
+      tags: k3s
+      block:
+        - name: Crear carpetas de k3s
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0700"
+          loop: [/etc/rancher/k3s, /var/lib/rancher/k3s/server/manifests]
+
+        - name: Configurar k3s
+          ansible.builtin.copy:
+            dest: /etc/rancher/k3s/config.yaml
+            content: |
+              write-kubeconfig-mode: "0600"
+              secrets-encryption: true
+            mode: "0600"
+          notify: Reiniciar k3s
+
+        - name: Descargar el instalador de esa misma version
+          ansible.builtin.get_url:
+            url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version | urlencode }}/install.sh"
+            dest: /usr/local/sbin/k3s-install.sh
+            mode: "0700"
+
+        - name: Ver que version hay instalada
+          ansible.builtin.command: k3s --version
+          register: k3s_current
+          changed_when: false
+          failed_when: false
+
+        - name: Instalar o actualizar k3s # el instalador comprueba el checksum del binario
+          ansible.builtin.command: /usr/local/sbin/k3s-install.sh
+          environment:
+            INSTALL_K3S_VERSION: "{{ k3s_version }}"
+          when: k3s_version not in (k3s_current.stdout | default(''))
+          changed_when: true
+
+    - name: Bases de datos y usuarios de cada entorno
+      tags: database
+      vars:
+        admin: "{{ lookup('amazon.aws.secretsmanager_secret', 'bidnow/db-admin', region=aws_region) | from_json }}"
+      no_log: true # aqui hay contrasenas: no se muestran en pantalla
+      block:
+        - name: Leer los secretos de cada entorno
+          ansible.builtin.set_fact:
+            app_secrets: "{{ app_secrets | default({}) | combine({item: lookup('amazon.aws.secretsmanager_secret', 'bidnow/' + item + '/app', region=aws_region) | from_json}) }}"
+          loop: "{{ environments }}"
+
+        - name: Crear las bases de datos
+          community.mysql.mysql_db:
+            login_host: "{{ app_secrets[item].DB_HOST }}"
+            login_user: bidnow_admin
+            login_password: "{{ admin.password }}"
+            name: "bidnow_{{ item }}"
+            encoding: utf8mb4
+          loop: "{{ environments }}"
+
+        - name: Crear un usuario por entorno, que solo ve su base de datos
+          community.mysql.mysql_user:
+            login_host: "{{ app_secrets[item].DB_HOST }}"
+            login_user: bidnow_admin
+            login_password: "{{ admin.password }}"
+            name: "bidnow_{{ item }}"
+            host: "%"
+            password: "{{ app_secrets[item].DB_PASSWORD }}"
+            priv: "bidnow_{{ item }}.*:ALL"
+            column_case_sensitive: true
+          loop: "{{ environments }}"
+
+    # k3s aplica solo cualquier archivo que aparezca en esta carpeta.
+    - name: Instalar Argo CD y darle el repositorio
+      tags: argocd
+      ansible.builtin.template:
+        src: argocd.yaml.j2
+        dest: /var/lib/rancher/k3s/server/manifests/bidnow-argocd.yaml
+        mode: "0600"
+
+  handlers:
+    - name: Recargar SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
+
+    - name: Reiniciar k3s
+      ansible.builtin.service:
+        name: k3s
+        state: restarted
