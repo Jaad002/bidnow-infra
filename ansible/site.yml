@@ -102,9 +102,10 @@
     - name: Instalar Argo CD y darle el repositorio
       tags: argocd
       ansible.builtin.template:
-        src: argocd.yaml.j2
-        dest: /var/lib/rancher/k3s/server/manifests/bidnow-argocd.yaml
+        src: "{{ item }}.yaml.j2"
+        dest: "/var/lib/rancher/k3s/server/manifests/bidnow-{{ item }}.yaml"
         mode: "0600"
+      loop: [argocd, argocd-root]
 
   handlers:
     - name: Recargar SSH

@@ -1,0 +1,17 @@
+# Aplicacion raiz: Argo CD lee la carpeta argocd de este repositorio y crea todas las demas.
+# Va en su propio archivo porque "Application" no existe hasta que Argo CD se instala:
+# k3s reintenta este archivo hasta que puede aplicarlo.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: {{ repo_url }}
+    targetRevision: main
+    path: argocd
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
