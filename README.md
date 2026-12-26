@@ -83,7 +83,14 @@ escriben los pipelines.
 - *Environments*: `production` limitado a la rama `main` y con tu aprobación.
 
 ### 2. AWS
-1. Cuenta nueva con MFA en el usuario raíz. Para trabajar, usa un usuario de IAM Identity Center.
+1. Cuenta con MFA en el usuario raíz. Para trabajar, un usuario de IAM con MFA, `AdministratorAccess` y sin
+   claves de acceso. No actives AWS Organizations (ni IAM Identity Center con organización): pasa la cuenta
+   gratuita al plan de pago. Para entrar, con un permiso temporal de 12 horas como máximo:
+   ```bash
+   aws configure set region eu-west-1 --profile bidnow
+   aws login --profile bidnow   # AWS CLI 2.32 o posterior
+   export AWS_PROFILE=bidnow
+   ```
 2. Estado de Terraform y alerta de gasto (una sola vez):
    ```bash
    cd terraform/bootstrap
@@ -96,17 +103,20 @@ escriben los pipelines.
    terraform plan -out plan.tfplan   # léelo antes de seguir
    terraform apply plan.tfplan
    ```
-4. En la consola de AWS, rellena `bidnow/staging/externos` y `bidnow/production/externos`:
-   ```json
-   {"SENDGRID_API_KEY": "...", "EMAIL_FROM": "remitente verificado en SendGrid",
-    "SPRING_DATA_MONGODB_URI": "mongodb+srv://...", "APP_ADMIN_EMAILS": ""}
+4. Guarda las claves de servicios externos (MongoDB, SendGrid y remitente). El script las pide sin mostrarlas,
+   comprueba que valen y las deja en AWS Secrets Manager:
+   ```bash
+   python3 scripts/guardar_claves.py staging      # y más adelante: production
    ```
+   Para arrancar sin enviar correos, escribe `sin-correo` como clave de SendGrid.
    La base de MongoDB se crea en Atlas; permite allí solo la IP de `terraform output node_ip`.
 
 ### 3. Clúster
 ```bash
 cd ansible
-ansible-playbook -i "$(terraform -chdir=../terraform/aws output -raw node_ip)," -u ubuntu site.yml
+eval "$(aws configure export-credentials --profile bidnow --format env)"   # permiso de unos 15 minutos para Ansible
+ansible-playbook -i "$(terraform -chdir=../terraform/aws output -raw node_ip)," -u ubuntu \
+  --private-key ~/.ssh/bidnow site.yml   # la clave privada cuya mitad pública pusiste en terraform.tfvars
 ```
 
 ### 4. Conectar los pipelines
@@ -116,7 +126,13 @@ ansible-playbook -i "$(terraform -chdir=../terraform/aws output -raw node_ip)," 
 - En Google Cloud, añade los dos dominios de CloudFront como orígenes autorizados.
 
 ### Apagar para no gastar
-`terraform destroy` en `terraform/aws`. Antes hay que vaciar los buckets de fotos.
+```bash
+./scripts/energia.sh apagar     # y luego: encender | estado
+```
+Conserva los datos y la instalación. Apagado se siguen pagando los discos, la dirección fija y los secretos.
+AWS vuelve a encender sola la base de datos a los 7 días.
+
+Para borrarlo todo: `terraform destroy` en `terraform/aws`. Antes hay que vaciar los buckets de fotos.
 RDS deja una última copia (`bidnow-final`), que se paga hasta que la borres.
 
 ## El día a día
